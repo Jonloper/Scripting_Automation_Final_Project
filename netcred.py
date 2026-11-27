@@ -1,0 +1,2 @@
+SSID = "cmap2551"
+PASSWORD = "25512551"
