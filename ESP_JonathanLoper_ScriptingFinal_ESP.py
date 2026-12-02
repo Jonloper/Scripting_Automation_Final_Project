@@ -4,43 +4,52 @@ import network
 import socket
 import select
 import time
-from machine import Pin, SoftI2C
+from machine import Pin, SoftI2C, RTC
 import ssd1306
 from netcred import SSID, PASSWORD
+import ntptime
 
-# 1st chair Vars
-buzzer = Pin(14, Pin.OUT) #Audio alarm
-buzzer.value(0) #Off by default
-monitoring_enabled = True #tru (default) on #false off 
-m_sensor = Pin(27, Pin.IN) #MotionSensor init pin for data
+
+# 1st chair Vars]
+rtc = RTC()
+buzzer = Pin(14, Pin.OUT) # Audio alarm
+buzzer.value(0) # Off by default
+monitoring_enabled = True # tru (default) system=on # false off 
+m_sensor = Pin(27, Pin.IN) # MotionSensor init pin for data
 i2c = SoftI2C(scl=Pin(22), sda=Pin(21)) # Init I2C + pins
 display = ssd1306.SSD1306_I2C(128, 64, i2c) #  (Width, Height, I2C bus)
-wlan = network.WLAN(network.STA_IF)
-alarm_on = True
-cooldown_start = None
+wlan = network.WLAN(network.STA_IF) # Set as Wifi Client
+alarm_on = True # Init alarm set
+cooldown_start = None # Init system to run on startup immediatley (w/o wait for cooldown)
 
-def net_config(): #CONNECT TO WIFI AND GET IP
+def net_config(): # CONNECT TO WIFI AND GET IP to SEND
     wlan.active(True)
-    wlan.connect(SSID, PASSWORD)
+    wlan.connect(SSID, PASSWORD) # From netcred.py
     while not wlan.isconnected():
         time.sleep(0.5)
     portal = wlan.ifconfig()[0]
-    return portal
+    return portal # return the esp's ip to send to pc
 
 #2nd chair Vars
-portal = net_config() #WEBPORTAL IP
+portal = net_config() #WEB-INTERFACE('PORTAL') - IP
+ntp = False
+try:
+    ntptime.settime() # "Fetch the current time using time() and set the on-board RTC accordingly via machine.RTC."
+    ntp = True
+except Exception as e:
+    print(f"Unable to Verify NTP, ERROR: {e}")
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM) #SET UP SOCKET ON HTTP
-s.bind(('', 80))
+s.bind(('', 80)) # Bind all interfaces to Port 80 (HTTP)
 s.listen(5) # up to 5 clients
-# set up pollers to prvent blocking
+# set up pollers to prvent blocking (ser and web)
 poller = select.poll() 
 poller.register(sys.stdin, select.POLLIN)
 web_poller = select.poll()
 web_poller.register(s, select.POLLIN)
 
-def printscrn():
+def printscrn(): # When Receive 'Confirmation' FROM PC, Print Following to OLED SCREEN
     display.fill(0)
-    display.text("Motion Alert", 0, 0)
+    display.text("Motion Alert", 0, 0) # Text, X, Y
     display.show()
     time.sleep(0.5)
     display.text("Say Cheese!", 0, 10)
@@ -49,55 +58,62 @@ def printscrn():
     display.text("Pics Sent To", 0, 20)
     display.text("Remote Server!", 0, 30)
     display.show()
+    time.sleep(3)
+    display.fill(0)
+    display.text("System Online", 10, 25) # text, x, y coord.
+    display.show() # Print to Display    
 
 def email_alert(): #IF RECEIVE 1 from pc display to oled
     if poller.poll(0): #wait 0 sec
         try:
             incoming_data = sys.stdin.readline().strip()
-            if incoming_data == "1": #IF Get message email has been sent
-                printscrn() #Print warning to oled
-                return True
-            return False
+            if incoming_data == "1": #IF Get 'Confirmation' Message Email Has Been Sent
+                printscrn() #Print warning to OLED
+                return True # Set Bool here, So Can Call With IF in Main
+            return False # Else
         except Exception as e:
             print(f"Error: {e}")
+            logerr(e) # Log Error
         time.sleep(0.1)
 
-def motion():#NEED TO MAKE FUNCTION (detect motion)
-    #detect
+def motion():# Detect Motion
     if m_sensor.value() == 1:
         return True
     return False
 
-def alarm(): #ADD FUNCTION
+def alarm(): # Sound Buzzer for 1 Second
     if alarm_on == True:
         buzzer.value(1)
         time.sleep(1)
         buzzer.value(0)
 
-def send_motion(portal): #NEED MAKE FUNCITON (SENd "1" AND WEB PORTAL IP TO pc)
-    #USE JSON DICT WITH KEYS
+def send_motion(portal): # Send "1" (Motion) AND Web-Portal-Ip TO pc)
+    # SET JSON DICT (KEYS+VALUES)
     payload ={
         "Status": 1, "Portal": portal
     }
-    #SEND
+    #SENDME
     sendme = json.dumps(payload)
-    print(sendme)
+    print(sendme) #send via serial
 
-def web_page():
+def web_page():     # Web-Button Changes monitoring_enabled  --(True = armed, False = paused)--
     if monitoring_enabled:
-        monitor_state = "ONLINE"
-        button_state = "btn-on"
-        button_msg = "Alert ON -click to disable"
-        button_swurl = "/?monitor=off"
-        led = "led1"
-        glo_txt = "glo-g"
+        monitor_state = "ONLINE" #System ON
+        button_state = "btn-on" #On Button
+        button_msg = "Alert ON -click to disable" 
+        button_swurl = "/?monitor=off" # HTML Click to Toggle ('Switch URL')
+        led = "led1" # Indicator 'led' ON
+        glo_txt = "glo-g" # Glow Effect Green
     else:
-        monitor_state = "OFFLINE"
-        button_state = "btn-off"
+        monitor_state = "OFFLINE" #System OFF
+        button_state = "btn-off" #OFF Button
         button_msg = "Alert OFF"
-        button_swurl = "/?monitor=on"
-        led = "led0"
-        glo_txt = "glo-r"
+        button_swurl = "/?monitor=on" # HTML Click to Toggle ('Switch URL')
+        led = "led0" # Indicator 'led' OFF
+        glo_txt = "glo-r" # Glow Effect Red
+# Multi-Line Py-String HTML Setting of Following: (COMMENTING IN PY CAUSE HTML COMMENTS ARE UGLY)
+# Site Text, One Button to Toggle System's State, an Indicator 'LED' to Reflect state, along with Glowing, Colored Text, and Animated Keyframes...
+# ... 'Rythmic-Light' Effect for On State
     html = f"""
     <!DOCTYPE html>
     <html>
@@ -136,57 +152,94 @@ def web_page():
     """
     return html
 
-def websrv_pause(web_poller): #NEED MAKE FUNCITON (Host WebServer Button to pause motion detection)
-    global monitoring_enabled, alarm_on
+def websrv_pause(web_poller): #(Host WebServer Button to Pause IDS)
+    global monitoring_enabled, alarm_on #TOGGLED by HTML Above GLOBAL LETS MODIFY AS NON LOCAL
     try:
-        if web_poller.poll(0):
-            conn, addr = s.accept()
+        if web_poller.poll(0): #Poll without blocking 0 sec wait
+            conn, addr = s.accept() # Accept Client Connections
             conn.settimeout(0.2)
             try:
-                request = conn.recv(1024).decode('utf-8')
+                request = conn.recv(1024).decode('utf-8') # Check for Requests and Decode
                 if not request:
                     return
-                if '/?monitor=on' in request:
+                if '/?monitor=on' in request: # If Button Toggled ON, Set System ON
                     monitoring_enabled = True
                     alarm_on = True
-                if '/?monitor=off' in request:
+                if '/?monitor=off' in request: # If Button Toggled OFF, Set System OFF
                     monitoring_enabled = False
                     alarm_on = False
                 conn.send('HTTP/1.1 200 OK\n')
                 conn.send('Content-Type: text/html\n')
                 conn.send('Connection: close\n\n')
-                conn.sendall(web_page())
+                conn.sendall(web_page()) # Display Updated Webpage 
             except Exception as e:
                 print(f"Error: {e}")
+                logerr(e)
             finally:
-                conn.close()
+                conn.close()  # Close Connection to Free Resources
     except Exception as e:
         print(f"Error: {e}")
-    # Web button changes monitoring_enabled
-    # True = armed, False = paused
+        logerr(e)
+
     
 def scrn_init():
-    display.fill(0) #(clear screen)
-    display.text("System Online", 10, 25) # text, x_coord, y_coord
-    display.show()
+    display.fill(0) #(blank screen)
+    display.text("System Online", 10, 25) # text, x, y coord.
+    display.show() # Print to Display
 
-def cooled_down(): #Implement the cooldown timer from pc IF CHANGE FROM 30 SEC UPDATE MS BELOW TO MATCH
-    if cooldown_start is None:
+def cooled_down(): #Implement Cooldown-Timer FROM PC -- IF CHANGE FROM 30 SEC -on pc- UPDATE MS BELOW TO MATCH --
+    if cooldown_start is None: #SYS Armed On Start
         return True
-    if time.ticks_diff(time.ticks_ms(), cooldown_start) >= 30000:
+    if time.ticks_diff(time.ticks_ms(), cooldown_start) >= 30000: #Sys Armed AFTER Timer
         return True
     else:
-        return False
+        return False # Sys Temp Disabled (Currently On Cooldown)
+
+def esplog():
+    if ntp == True: #IF NTP SYNCED
+        ctime = rtc.datetime() # get date and time
+        with open("IDS.log", "a") as f: # auto close file when done with 'with'
+            f.write(f"Motion Detect Success at {ctime}\n") # create timestamp-log
+    else:
+        with open("IDS.log", "a") as f:
+            f.write("Motion Detected!\nNTP Not Synced Unable to Generate Time-Stamp\n")
+
+def logerr(e):
+    try:
+        if ntp == True: #IF NTP SYNCED
+            ctime = rtc.datetime() # get date and time
+            with open("IDS.log", "a") as f: #auto close file when done with 'with'
+                f.write(f"Error: {e} at {ctime}\n") # create timestamp-log
+        else:
+            with open("IDS.log", "a") as f:
+                f.write(f"Error {e} NTP Not Synced Unable to Generate Time-Stamp\n")
+    except Exception as f:
+        print(f"Error {f} unable to log error") # catch-all
+
+def scrnpaus():
+    display.fill(0)
+    display.text("System Disarmed", 0, 0) # text, x, y coord.
+    display.text("To Arm Visit", 0, 15)
+    display.text("Web-Page", 0, 25)
+    display.show() # Print to Display    
 #MAIN
 scrn_init()
 while True:
     if email_alert():# Monitor for feedback from PC / poll for incoming serial
         cooldown_start = time.ticks_ms()
     websrv_pause(web_poller) # Host WebServer Button to pause motion detection
-    if monitoring_enabled: # Detect Motion 
+    if monitoring_enabled: # Detect Motion
+        scrn_init() 
         if cooled_down():        
             detected = motion()
             if detected == True:
                 send_motion(portal)#Send "1" to PC if detect motion (and turned web button on)
-                alarm()
+                alarm() # Buzzer
+                try:
+                    esplog() # Log Success With Timestamp
+                except Exception as e:
+                    logerr(e)
+    else:
+        scrnpaus()
     time.sleep(0.5)
+

@@ -9,31 +9,32 @@ from email.message import EmailMessage # email structure (body, attachments )
 from cred import email_user, email_pass
 
 #INIT VARIABLES 
-projectdir = Path(__file__).resolve().parent #Sets current dir containing file as path for log n recording
+projectdir = Path(__file__).resolve().parent #Sets current dir containing file as path for log n recording 
+# Get path, __file__ pathname of the file, Resolve Absolute path Of the Parent of the File (AKA the Current Dir)
 photobasedir = projectdir / "proof" #Sets photo dir
 logfile = projectdir / "when" / "caughtlog.log" #set log file name/path
-photobasedir.mkdir(parents=True, exist_ok=True)
+photobasedir.mkdir(parents=True, exist_ok=True) # any missing parents of this path are created as needed, FileExistsError will not be raised 
 logfile.parent.mkdir(parents=True, exist_ok=True)
 cool_down = 30 #How long rest after pics sent b4 start re-monitor
 COM_PORT = "COM6"
 BAUD_RATE = 115200
-camera = cv2.VideoCapture(0) #Initialize Camera
+camera = cv2.VideoCapture(0) #Initialize Camera (Opens a video using data stream)
 recording_time = 7 #SECONDS DURATION (# of pics)
 print(f"Connecting to esp32")
 
 #FUNction to take and save pics to their own dir when motion activates
 def lognpic (photodir):
-    timeof = datetime.now().strftime(
+    timeof = datetime.now().strftime(   # Return date and time as a string
         "%Y-%m-%d_%H-%M-%S"
     )
     # TAKE PICTURE WITH WEBCAM save to thier own dir
-    filename = photodir / f"photo_{timeof}.jpg"
-    success, frame = camera.read()
+    filename = photodir / f"photo_{timeof}.jpg" # name with timestamp (PATH: dirpath, do 'dirpath / name.)
+    success, frame = camera.read() # camera.read outputs 2 vars success/false bool and frame (Grabs, decodes and returns the next video frame.) 
     if success:
-        cv2.imwrite(str(filename), frame)
+        cv2.imwrite(str(filename), frame) #save the frame to the filename(typecast name as string) (Saves an image to a specified file. )
     time.sleep(1)    # 1 FPS
 
-def startnlog(): #Log initial time and create unique folder for set of pics for sending
+def startnlog(): #Log initial time and create unique folder for each set of pics for sending
     init_timeof = datetime.now().strftime(
         "%Y-%m-%d_%H-%M-%S"
         )
@@ -44,7 +45,7 @@ def startnlog(): #Log initial time and create unique folder for set of pics for 
     return photodir
 
 def sendmail(photodir):
-    msg = EmailMessage()#make email message container object
+    msg = EmailMessage()#make email message container object w/ default policy
     msg["From"] = email_user
     msg["To"] = email_user
     msg["Subject"] = "Motion Alert Near PC"
@@ -62,7 +63,7 @@ def sendmail(photodir):
                     filename=photo.name
                 )
         print("Connecting Email")
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp: #Use port 465 for implicit tls (587 is starttls)
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp: #Use smtp on port 465 for implicit tls (587 is starttls)
             print("Email Active")
             try:
                 smtp.login(email_user, email_pass)
@@ -78,8 +79,7 @@ def sendmail(photodir):
 
 #MAIN
 try:
-# Open the serial port and ensure it closes automatically when exiting the block
-    with serial.Serial(
+    with serial.Serial( # Open the serial port and ensure it closes automatically
         port=COM_PORT,
         baudrate=BAUD_RATE,
         timeout=1
@@ -89,12 +89,9 @@ try:
             incoming_data = ser.readline().decode("utf-8", errors = "ignore").strip()
             if not incoming_data: #IF NO DATA CONTINUE LOOP
                 continue
-            ##DEBUGG
-            if not incoming_data.startswith("{"):
+            if not incoming_data.startswith("{"): #DISREGARD BOOT DATA ONLY LOOK FOR JSON
                 continue
-
-            ##DEBUGG
-            try:
+            try: #get json data to py dictionary
                 jdiction = json.loads(incoming_data)
                 pictru = jdiction.get("Status", 0)
                 srvadd = jdiction.get("Portal")
@@ -102,16 +99,14 @@ try:
                 print(f"Error: {e}")
                 continue
             if pictru > 0: #IF motion detected (esp data tru)
-                if not camera.isOpened():
+                if not camera.isOpened(): # if !(Returns true if video capturing has been initialized already.)
                     camera = cv2.VideoCapture(0)
                 photodir = startnlog()            
                 for i in range (recording_time):
                     lognpic(photodir) # take(log) pics (picturelog)
-                # send pic via email / SEND "COMPLETED" TO ESP
-                if sendmail(photodir):
+                if sendmail(photodir): # send pic via email / SEND "COMPLETED" TO ESP
                     ser.write(b"1\n")
-		        # SLEEP x Secs
-                print(f"Cooldown set for {cool_down}seconds, visit {srvadd} to disable monitoring.") 
+                print(f"Cooldown set for {cool_down}seconds, visit {srvadd} to disable monitoring.") # SLEEP x Secs
                 time.sleep(cool_down)
                 ser.reset_input_buffer() #ignore data sent during cooldown                   
             else:
@@ -120,4 +115,4 @@ except Exception as e:
     print(f"Error: {e}")
     time.sleep(0.1) # Small delay to prevent locking the CPU
 finally:
-    camera.release()
+    camera.release() #Closes video file or capturing device. 
